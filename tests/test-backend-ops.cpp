@@ -10509,11 +10509,16 @@ static const ggml_type other_types[] = {
 
 // Test cases for evaluation: should try to cover edge cases while using small input sizes to keep the runtime low
 // LittleBit (see src/llama-model.cpp create_tensor_lb): a linear layer is two Q1_0 sign factors,
-// V [n_in, r] and U [r_pad, n_out] (r_pad = r rounded up to 128). Shapes of Qwen3-8B @ 0.55 bpw:
-// {n_in, n_out, r} for q/o, k/v and gate/up/down.
+// V [n_in, r] and U [r_pad, n_out] (r_pad = r rounded up to 128). Distinct shapes of Qwen3 @ 0.55 bpw
+// (residual), {n_in, n_out, r} for q/o, k/v and gate/up/down. 680, 848 and 1064 are not multiples of 32.
 struct littlebit_proj { int64_t n_in, n_out, r; };
-static const littlebit_proj littlebit_qwen3_8b[] = {
+static const littlebit_proj littlebit_qwen3_shapes[] = {
+    // Qwen3-8B
     {4096, 4096, 544}, {4096, 1024, 208}, {4096, 12288, 824}, {12288, 4096, 824},
+    // Qwen3-14B
+    {5120, 5120, 680}, {5120, 1024, 216}, {5120, 17408, 1064}, {17408, 5120, 1064},
+    // Qwen3-32B (k/v as in the 14B; q/o are not square)
+    {5120, 8192, 848}, {8192, 5120, 848}, {5120, 25600, 1152}, {25600, 5120, 1152},
 };
 static int64_t littlebit_rpad(int64_t r) { return (r + 127) / 128 * 128; }
 
@@ -13271,7 +13276,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
 
     // LittleBit factor shapes: rank r is not a multiple of the block size on the output side (V),
     // and the padded rank r_pad is the reduction dim of U
-    for (const auto & p : littlebit_qwen3_8b) {
+    for (const auto & p : littlebit_qwen3_shapes) {
         for (int64_t n : {1, 7}) {
             test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q1_0, GGML_TYPE_F32, p.r, n, p.n_in, {1, 1}, {1, 1}));
             test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q1_0, GGML_TYPE_F32, p.n_out, n, littlebit_rpad(p.r), {1, 1}, {1, 1}));
@@ -13286,7 +13291,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
             }
         }
     }
-    for (const auto & p : littlebit_qwen3_8b) {
+    for (const auto & p : littlebit_qwen3_shapes) {
         test_cases.emplace_back(new test_littlebit_linear(p.n_in, p.n_out, p.r, 1, true));
         test_cases.emplace_back(new test_littlebit_linear(p.n_in, p.n_out, p.r, 5, true, 2));
     }
@@ -13881,16 +13886,16 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     }
 
 
-    // LittleBit Qwen3-8B @ 0.55 bpw: both Q1_0 factor matmuls of each projection, next to the dense
+    // LittleBit Qwen3 8B/14B/32B @ 0.55 bpw: both Q1_0 factor matmuls of each projection, next to the dense
     // Q4_K matmul of the same projection for reference; n = 1 (decode) and 512 (prompt)
-    for (const auto & p : littlebit_qwen3_8b) {
+    for (const auto & p : littlebit_qwen3_shapes) {
         for (int64_t n : {1, 512}) {
             test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q1_0, GGML_TYPE_F32, p.r, n, p.n_in, {1, 1}, {1, 1}));
             test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q1_0, GGML_TYPE_F32, p.n_out, n, littlebit_rpad(p.r), {1, 1}, {1, 1}));
             test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q4_K, GGML_TYPE_F32, p.n_out, n, p.n_in, {1, 1}, {1, 1}));
         }
     }
-    for (const auto & p : littlebit_qwen3_8b) {
+    for (const auto & p : littlebit_qwen3_shapes) {
         for (int64_t n : {1, 4, 512}) {
             test_cases.emplace_back(new test_littlebit_linear(p.n_in, p.n_out, p.r, n, true));
         }
